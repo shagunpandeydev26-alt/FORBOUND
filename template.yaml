@@ -1,0 +1,104 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Transform: AWS::Serverless-2016-10-31
+Description: FOGBOUND backend (local-tested) - HTTP API + Lambda + DynamoDB. Not deployed by this repo.
+
+Parameters:
+  FrontendOrigin:
+    Type: String
+    Default: http://localhost:5173
+    Description: Allowed CORS origin for the frontend (use deployed frontend origin in production).
+
+Globals:
+  Function:
+    Runtime: nodejs24.x
+    Timeout: 10
+    MemorySize: 256
+    Architectures:
+      - x86_64
+
+Resources:
+  FogboundHttpApi:
+    Type: AWS::Serverless::HttpApi
+    Properties:
+      CorsConfiguration:
+        AllowOrigins:
+          - !Ref FrontendOrigin
+        AllowMethods:
+          - GET
+          - POST
+          - OPTIONS
+        AllowHeaders:
+          - content-type
+
+  FogboundAssessmentsTable:
+    Type: AWS::DynamoDB::Table
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: pk
+          AttributeType: S
+        - AttributeName: sk
+          AttributeType: S
+      KeySchema:
+        - AttributeName: pk
+          KeyType: HASH
+        - AttributeName: sk
+          KeyType: RANGE
+
+  FogboundFunction:
+    Type: AWS::Serverless::Function
+    Metadata:
+      BuildMethod: esbuild
+      BuildProperties:
+        EntryPoints:
+          - backend/src/lambda.ts
+        Format: esm
+        Target: es2022
+        Minify: false
+        Sourcemap: false
+        External:
+          - '@aws-sdk/*'
+    Properties:
+      CodeUri: .
+      Handler: backend/src/lambda.handler
+      Description: FOGBOUND fusion assessment API (reuses existing fusion engine)
+      Environment:
+        Variables:
+          DYNAMODB_TABLE_ASSESSMENTS: !Ref FogboundAssessmentsTable
+          DYNAMODB_TABLE_OBSERVATIONS: !Ref FogboundAssessmentsTable
+      Policies:
+        - DynamoDBCrudPolicy:
+            TableName: !Ref FogboundAssessmentsTable
+      Events:
+        Health:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref FogboundHttpApi
+            Method: GET
+            Path: /health
+        PostAssessment:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref FogboundHttpApi
+            Method: POST
+            Path: /assessments
+        GetAssessment:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref FogboundHttpApi
+            Method: GET
+            Path: /segments/{segmentId}/assessment
+
+Outputs:
+  ApiBaseUrl:
+    Description: HTTP API base URL (use as VITE_API_BASE_URL)
+    Value: !Sub "https://${FogboundHttpApi}.execute-api.${AWS::Region}.amazonaws.com"
+  AssessmentsTableName:
+    Description: DynamoDB table name
+    Value: !Ref FogboundAssessmentsTable
+  FunctionName:
+    Description: Lambda function name
+    Value: !Ref FogboundFunction
+
