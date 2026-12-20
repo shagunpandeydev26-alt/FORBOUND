@@ -1,0 +1,17 @@
+﻿{
+  "compilerOptions": {
+    "target": "ES2022",
+    "module": "ES2022",
+    "moduleResolution": "Bundler",
+    "strict": true,
+    "skipLibCheck": true,
+    "esModuleInterop": true,
+    "forceConsistentCasingInFileNames": true,
+    "rootDir": "..",
+    "types": ["node"],
+    "resolveJsonModule": true,
+    "allowImportingTsExtensions": true,
+    "noEmit": true
+  },
+  "include": ["src/**/*.ts", "tests/**/*.ts", "../frontend/src/lib/fusion/index.ts", "../frontend/src/lib/fusion/adapters.ts", "../frontend/src/lib/fusion/aggregate.ts", "../frontend/src/lib/fusion/confidence.ts", "../frontend/src/lib/fusion/config.ts", "../frontend/src/lib/fusion/dedupe.ts", "../frontend/src/lib/fusion/engine.ts", "../frontend/src/lib/fusion/explain.ts", "../frontend/src/lib/fusion/types.ts", "../frontend/src/lib/fusion/validation.ts", "../frontend/src/lib/fusion/weighting.ts", "../frontend/src/lib/conditions.ts", "../frontend/src/types.ts"]
+}

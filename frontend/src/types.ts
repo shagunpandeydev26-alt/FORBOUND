@@ -24,6 +24,9 @@ export interface EvidenceItem {
   id: string
   segmentId: string
   sourceType: EvidenceSourceType
+  /** Stable identity of the actual source/device for fusion dedupe. */
+  sourceId: string
+  /** Human-readable label for display only. */
   sourceName: string
   /** Condition proposed by this observation. */
   condition: VisibilityCondition

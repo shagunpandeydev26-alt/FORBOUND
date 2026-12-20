@@ -7,7 +7,7 @@
     "dev": "vite",
     "build": "tsc -b && vite build",
     "lint": "eslint .",
-    "test": "tsc -p tsconfig.test.json && node --test src/lib/fusion/__tests__/engine.test.ts",
+    "test": "node --test --experimental-strip-types src/lib/fusion/__tests__/engine.test.ts src/lib/__tests__/api.test.ts",
     "test:coverage": "node --test --experimental-test-coverage src/lib/fusion/__tests__/engine.test.ts",
     "preview": "vite preview"
   },

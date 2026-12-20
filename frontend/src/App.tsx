@@ -11,6 +11,7 @@ import {
   fuseSegmentAssessment,
 } from './lib/fusion'
 import type { FusionAssessment } from './lib/fusion'
+import { ApiError, getSegmentAssessment, postAssessment } from './lib/api'
 import { useNow } from './lib/useNow'
 import type {
   EvidenceItem,
@@ -50,6 +51,12 @@ function App() {
     before: FusionAssessment
     after: FusionAssessment
   } | null>(null)
+  const [backendAssessments, setBackendAssessments] = useState<
+    Record<string, FusionAssessment>
+  >({})
+  const [backendError, setBackendError] = useState<string | null>(null)
+  const [submitting, setSubmitting] = useState(false)
+  const [submitError, setSubmitError] = useState<string | null>(null)
 
   // Hydrate the simulated feed once on mount.
   useEffect(() => {
@@ -61,27 +68,63 @@ function App() {
     return () => window.clearTimeout(timer)
   }, [])
 
-  // Fusion view of the current evidence log, recomputed when it changes.
+  // Fetch any stored backend assessments (best-effort) after demo load.
+  useEffect(() => {
+    if (loading || segments.length === 0) return
+    let cancelled = false
+    ;(async () => {
+      const entries = await Promise.all(
+        segments.map(async (segment) => {
+          try {
+            const record = await getSegmentAssessment<FusionAssessment>(
+              segment.id,
+            )
+            return [segment.id, record.assessment] as const
+          } catch (error) {
+            if (error instanceof ApiError && error.status === 404) return null
+            return null
+          }
+        }),
+      )
+      if (cancelled) return
+      const next: Record<string, FusionAssessment> = {}
+      for (const entry of entries) {
+        if (entry) next[entry[0]] = entry[1]
+      }
+      if (Object.keys(next).length > 0) {
+        setBackendAssessments((prev) => ({ ...prev, ...next }))
+      }
+    })().catch(() => {
+      if (!cancelled) setBackendError('Backend unavailable; showing local demo fusion.')
+    })
+    return () => {
+      cancelled = true
+    }
+  }, [loading, segments])
+
+  // Fusion view: prefer actual backend assessment when present, else local fallback.
   const assessments = useMemo(() => {
     const bySegment: Record<string, FusionAssessment> = {}
     for (const segment of segments) {
-      bySegment[segment.id] = fuseSegmentAssessment({
-        segmentId: segment.id,
-        observations: evidence
-          .filter((item) => item.segmentId === segment.id)
-          .map(evidenceToFusionObservation),
-        now,
-      })
+      bySegment[segment.id] =
+        backendAssessments[segment.id] ??
+        fuseSegmentAssessment({
+          segmentId: segment.id,
+          observations: evidence
+            .filter((item) => item.segmentId === segment.id)
+            .map(evidenceToFusionObservation),
+          now,
+        })
     }
     return bySegment
-  }, [segments, evidence, now])
+  }, [segments, evidence, now, backendAssessments])
 
   const handleInspectSegment = (segmentId: string) => {
     setSelectedSegmentId(segmentId)
     setActiveView('map')
   }
 
-  const handleSubmitObservation = (input: ObservationInput) => {
+  const handleSubmitObservation = async (input: ObservationInput) => {
     const reliability = SOURCE_META[input.sourceType].reliability
     const nowIso = new Date().toISOString()
     const nowMs = Date.parse(nowIso)
@@ -90,17 +133,24 @@ function App() {
       (item) => item.segmentId === input.segmentId,
     )
 
-    const before = fuseSegmentAssessment({
-      segmentId: input.segmentId,
-      observations: priorEvidence.map(evidenceToFusionObservation),
-      now: nowMs,
-    })
+    const before =
+      backendAssessments[input.segmentId] ??
+      fuseSegmentAssessment({
+        segmentId: input.segmentId,
+        observations: priorEvidence.map(evidenceToFusionObservation),
+        now: nowMs,
+      })
 
+    // Manual submissions use a unique source identity per submission so separate
+    // user reports are not collapsed as sensor-resend duplicates. Demo/sensor
+    // evidence keeps stable sourceIds to preserve legitimate deduplication.
+    const sourceId = createId('src')
     const newEvidence: EvidenceItem = {
       id: createId('ev'),
       segmentId: input.segmentId,
       sourceType: input.sourceType,
-      sourceName: 'Field submission · this device',
+      sourceId,
+      sourceName: 'Field submission ? this device',
       condition: input.condition,
       reliability,
       confidence: Math.round(reliability * 0.9),
@@ -108,13 +158,35 @@ function App() {
       summary: input.description,
     }
 
-    const after = fuseSegmentAssessment({
-      segmentId: input.segmentId,
-      observations: [newEvidence, ...priorEvidence].map(
-        evidenceToFusionObservation,
-      ),
-      now: nowMs,
-    })
+    const allObservations = [newEvidence, ...priorEvidence]
+    setSubmitting(true)
+    setSubmitError(null)
+    let after: FusionAssessment
+    let usedBackend = false
+    try {
+      after = await postAssessment<FusionAssessment, ReturnType<typeof evidenceToFusionObservation>>({
+        segmentId: input.segmentId,
+        now: nowIso,
+        observations: allObservations.map(evidenceToFusionObservation),
+      })
+      usedBackend = true
+      setBackendAssessments((prev) => ({ ...prev, [input.segmentId]: after }))
+      setBackendError(null)
+    } catch (error) {
+      // Fallback keeps the app usable offline; UI labels this as local.
+      after = fuseSegmentAssessment({
+        segmentId: input.segmentId,
+        observations: allObservations.map(evidenceToFusionObservation),
+        now: nowMs,
+      })
+      setSubmitError(
+        error instanceof Error
+          ? `Backend unavailable (${error.message}); used local fusion.`
+          : 'Backend unavailable; used local fusion.',
+      )
+    } finally {
+      setSubmitting(false)
+    }
 
     setSegments((previous) =>
       previous.map((item) =>
@@ -124,7 +196,7 @@ function App() {
               ...item,
               condition: after.condition,
               confidence: after.confidence,
-              updatedAt: nowIso,
+              updatedAt: after.assessedAt ?? nowIso,
               status: item.status === 'offline' ? 'online' : item.status,
               activeSources: item.activeSources.includes(input.sourceType)
                 ? item.activeSources
@@ -159,6 +231,10 @@ function App() {
     ])
 
     setLastFusionChange({ segmentId: input.segmentId, before, after })
+    if (!usedBackend) {
+      // keep local assessment visible even when backend is down
+      setBackendAssessments((prev) => ({ ...prev, [input.segmentId]: after }))
+    }
   }
 
   const renderView = () => {
@@ -206,6 +282,9 @@ function App() {
             submissions={submissions}
             lastFusionChange={lastFusionChange}
             loading={loading}
+            submitting={submitting}
+            submitError={submitError}
+            backendError={backendError}
             onSubmit={handleSubmitObservation}
           />
         )

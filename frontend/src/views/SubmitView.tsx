@@ -47,7 +47,10 @@ interface SubmitViewProps {
     after: FusionAssessment
   } | null
   loading: boolean
-  onSubmit: (input: ObservationInput) => void
+  submitting?: boolean
+  submitError?: string | null
+  backendError?: string | null
+  onSubmit: (input: ObservationInput) => Promise<void> | void
 }
 
 export function SubmitView({
@@ -55,6 +58,9 @@ export function SubmitView({
   submissions,
   lastFusionChange,
   loading,
+  submitting = false,
+  submitError = null,
+  backendError = null,
   onSubmit,
 }: SubmitViewProps) {
   const now = useNow()
@@ -71,7 +77,7 @@ export function SubmitView({
     setConfirmed(false)
   }
 
-  const handleSubmit = (event: FormEvent<HTMLFormElement>) => {
+  const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
     const nextErrors: FormErrors = {}
     if (!form.segmentId) {
@@ -91,7 +97,7 @@ export function SubmitView({
       return
     }
 
-    onSubmit({ ...form, description })
+    await onSubmit({ ...form, description })
     setForm((previous) => ({ ...previous, description: '' }))
     setErrors({})
     setConfirmed(true)
@@ -163,6 +169,11 @@ export function SubmitView({
         </section>
       )}
 
+      {(submitError || backendError) && (
+        <div role="status" className="rounded-lg border border-amber-400/30 bg-amber-400/10 px-3 py-2 text-[11px] text-amber-200">
+          {submitError ?? backendError}
+        </div>
+      )}
       <div className="grid gap-4 xl:grid-cols-[1.3fr_1fr]">
         <form
           onSubmit={handleSubmit}
@@ -324,15 +335,16 @@ export function SubmitView({
 
           <div className="flex flex-wrap items-center justify-between gap-3 border-t border-fog-700/70 pt-4">
             <p className="text-[10px] leading-relaxed text-mist-500">
-              Submitting updates the segment condition and prepends new
+              Submitting updates the segment condition (via backend) and prepends new
               evidence.
             </p>
             <button
               type="submit"
-              className="btn btn-primary px-4 py-2 text-xs"
+              disabled={submitting}
+              className="btn btn-primary px-4 py-2 text-xs disabled:opacity-60"
             >
               <Send className="size-3.5" aria-hidden="true" />
-              Submit observation
+              {submitting ? 'Submitting?' : 'Submit observation'}
             </button>
           </div>
 

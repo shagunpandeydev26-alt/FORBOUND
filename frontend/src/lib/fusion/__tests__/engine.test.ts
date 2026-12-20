@@ -5,6 +5,7 @@ import { evidenceToFusionObservation } from '../adapters.ts'
 import { fuseSegmentAssessment } from '../engine.ts'
 import type { FusionConfig, FusionObservationInput } from '../types.ts'
 import type { EvidenceItem, VisibilityCondition } from '../../../types.ts'
+import { DEMO_EVIDENCE } from '../../../data/demo.ts'
 import { computeEvidenceWeight } from '../weighting.ts'
 
 const NOW = Date.parse('2026-12-20T12:00:00.000Z')
@@ -265,6 +266,52 @@ describe('duplicate observations', () => {
     assert.equal(result.validObservations, 2)
     assert.equal(result.duplicateObservations, 0)
   })
+
+  it('does not dedupe different source IDs with the same display/source name context', () => {
+    const result = fuse([
+      obs({
+        id: 'sub-1',
+        sourceId: 'src-device-a',
+        sourceType: 'driver',
+        condition: 'dense',
+        observedAt: iso(1 * MINUTE),
+      }),
+      obs({
+        id: 'sub-2',
+        sourceId: 'src-device-b',
+        sourceType: 'driver',
+        condition: 'dense',
+        observedAt: iso(2 * MINUTE),
+      }),
+    ])
+
+    assert.equal(result.validObservations, 2)
+    assert.equal(result.duplicateObservations, 0)
+    assert.deepEqual(
+      result.contributing.map((item) => item.sourceId).sort(),
+      ['src-device-a', 'src-device-b'],
+    )
+  })
+
+  it('preserves different conditions from the same source', () => {
+    const result = fuse([
+      obs({
+        id: 'sub-clear',
+        sourceId: 'src-device-a',
+        condition: 'clear',
+        observedAt: iso(1 * MINUTE),
+      }),
+      obs({
+        id: 'sub-dense',
+        sourceId: 'src-device-a',
+        condition: 'dense',
+        observedAt: iso(2 * MINUTE),
+      }),
+    ])
+
+    assert.equal(result.validObservations, 2)
+    assert.equal(result.duplicateObservations, 0)
+  })
 })
 
 describe('invalid evidence', () => {
@@ -516,6 +563,7 @@ describe('evidence adapter', () => {
       id: 'ev-x',
       segmentId: SEGMENT,
       sourceType: 'weather',
+      sourceId: 'wx-stn-1',
       sourceName: 'WX-STN-1',
       condition: 'dense',
       reliability: 86,
@@ -529,11 +577,36 @@ describe('evidence adapter', () => {
       segmentId: SEGMENT,
       condition: 'dense',
       sourceType: 'weather',
-      sourceId: 'WX-STN-1',
+      sourceId: 'wx-stn-1',
       reliability: 86,
       confidence: 80,
       observedAt: iso(HOUR),
     })
+  })
+
+  it('falls back to sourceName for legacy evidence without sourceId', () => {
+    const legacy = {
+      id: 'ev-legacy',
+      segmentId: SEGMENT,
+      sourceType: 'weather',
+      sourceName: 'Legacy weather station',
+      condition: 'reduced',
+      reliability: 86,
+      confidence: 82,
+      observedAt: iso(HOUR),
+      summary: 'Legacy reading',
+    } as unknown as EvidenceItem
+
+    const mapped = evidenceToFusionObservation(legacy)
+    assert.equal(mapped.sourceId, 'Legacy weather station')
+  })
+
+  it('keeps demo evidence source identities for dedupe', () => {
+    const gomti = DEMO_EVIDENCE.filter((item) => item.segmentId === 'seg-gomti')
+    assert.deepEqual(
+      gomti.map((item) => item.sourceId),
+      ['wx-stn-lko-02', 'cam-lko-021'],
+    )
   })
 })
 
@@ -602,5 +675,47 @@ describe('explainability', () => {
       result.reasons.some((reason) => /not a calibrated probability/.test(reason)),
     )
     assert.equal(result.confidenceKind, 'heuristic')
+  })
+})
+
+describe('gomti submission regression', () => {
+  it('keeps two dense manual submissions from different source IDs (not collapsed)', () => {
+    const gomtiPrior = DEMO_EVIDENCE.filter((item) => item.segmentId === 'seg-gomti')
+    const prior = gomtiPrior.map(evidenceToFusionObservation)
+    const result = fuseSegmentAssessment({
+      segmentId: 'seg-gomti',
+      now: NOW,
+      observations: [
+        ...prior,
+        {
+          id: 'sub-dense-1',
+          segmentId: 'seg-gomti',
+          sourceType: 'driver',
+          sourceId: 'src-submission-1',
+          condition: 'dense',
+          reliability: 72,
+          confidence: 65,
+          observedAt: iso(0),
+        },
+        {
+          id: 'sub-dense-2',
+          segmentId: 'seg-gomti',
+          sourceType: 'driver',
+          sourceId: 'src-submission-2',
+          condition: 'dense',
+          reliability: 72,
+          confidence: 65,
+          observedAt: iso(0),
+        },
+      ],
+    })
+
+    assert.equal(result.duplicateObservations, 0)
+    assert.equal(result.validObservations, 4)
+    assert.ok(result.weightsByCondition.dense > 0.9)
+    // Product constraint: do not force Dense by changing weights/thresholds.
+    // With current evidence weights, Reduced remains the leading condition.
+    assert.equal(result.condition, 'reduced')
+    assert.equal(result.aggregationReason, 'selected')
   })
 })
