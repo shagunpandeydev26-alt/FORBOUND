@@ -1,10 +1,7 @@
 ﻿import { createServer } from 'node:http'
 import { readFileSync } from 'node:fs'
 import { handleApiRequest } from './handlers/api.ts'
-import { createStoreFromEnv } from './store/memory.ts'
-
-const store = createStoreFromEnv()
-const port = Number(process.env.PORT ?? 3001)
+import { createStoreFromEnv } from './store/index.ts'
 
 function loadDotEnv(): void {
   try {
@@ -18,6 +15,8 @@ function loadDotEnv(): void {
 }
 
 loadDotEnv()
+const store = await createStoreFromEnv()
+const port = Number(process.env.PORT ?? 3001)
 
 createServer((req, res) => {
   const url = new URL(req.url ?? '/', `http://localhost:${port}`)
